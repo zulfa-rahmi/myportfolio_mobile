@@ -28,7 +28,12 @@ class _ExperienceListScreenState extends State<ExperienceListScreen> {
 
   Future<void> _reload() async {
     final future = context.read<ApiClient>().getExperiences();
-    setState(() => _experiencesFuture = future);
+
+    // Block body on purpose: `() => x = future` would return the Future and
+    // trip setState's "callback argument returned a Future" assertion.
+    setState(() {
+      _experiencesFuture = future;
+    });
 
     // The error itself is displayed by the FutureBuilder.
     await future.catchError((Object _) => <Experience>[]);
