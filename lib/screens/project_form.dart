@@ -74,17 +74,11 @@ class _ProjectFormPageState extends State<ProjectFormPage> {
       if (!mounted) return;
 
       if (e.statusCode == 401) {
-        await context.read<AuthState>().logout();
-        if (!mounted) return;
-
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Session expired. Please login again.')),
-        );
-        await ensureLoggedIn(context);
+        await handleUnauthorized(context);
       } else {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Failed: ${e.message}'),
+            content: Text('Failed: ${e.displayMessage}'),
             duration: const Duration(seconds: 10),
           ),
         );

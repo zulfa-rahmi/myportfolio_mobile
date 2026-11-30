@@ -11,7 +11,7 @@ class Project {
     this.event = '',
     this.year = 0,
     this.coverImage = '',
-    required this.projectUrl,
+    this.projectUrl = '',
     this.createdAt = '',
     this.starCount = 0,
     this.isStarred = false,
@@ -38,6 +38,7 @@ class Project {
   @JsonKey(defaultValue: '')
   final String coverImage;
 
+  @JsonKey(defaultValue: '')
   final String projectUrl;
 
   @JsonKey(defaultValue: '')
