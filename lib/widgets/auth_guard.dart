@@ -16,3 +16,17 @@ Future<bool> ensureLoggedIn(BuildContext context) async {
 
   return loggedIn ?? false;
 }
+
+/// Handles a 401 response: clears the stored session, tells the user and
+/// sends them to the login screen again.
+///
+/// Callers must check `mounted` before calling this.
+Future<void> handleUnauthorized(BuildContext context) async {
+  context.read<AuthState>().clearSession();
+
+  ScaffoldMessenger.of(context).showSnackBar(
+    const SnackBar(content: Text('Session expired. Please login again.')),
+  );
+
+  await ensureLoggedIn(context);
+}
