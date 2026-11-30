@@ -202,9 +202,8 @@ class _ExperienceFormPageState extends State<ExperienceFormPage> {
     } catch (e) {
       if (!mounted) return;
 
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Terjadi kesalahan: $e')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('Terjadi kesalahan: $e')));
     } finally {
       if (mounted) {
         setState(() => _isSubmitting = false);
@@ -392,12 +391,13 @@ class _ExperienceFormPageState extends State<ExperienceFormPage> {
                   validator: (_) => _startDate == null
                       ? 'Tanggal mulai wajib dipilih!'
                       : null,
-                  onTapBuilder: (state) => () => _pickDate(
-                    current: _startDate,
-                    firstDate: DateTime(2015),
-                    onPicked: (d) => _startDate = d,
-                    fieldState: state,
-                  ),
+                  onTapBuilder: (state) =>
+                      () => _pickDate(
+                        current: _startDate,
+                        firstDate: DateTime(2015),
+                        onPicked: (d) => _startDate = d,
+                        fieldState: state,
+                      ),
                 ),
               ),
 
@@ -436,12 +436,13 @@ class _ExperienceFormPageState extends State<ExperienceFormPage> {
                     }
                     return null;
                   },
-                  onTapBuilder: (state) => () => _pickDate(
-                    current: _endDate ?? _startDate,
-                    firstDate: _startDate ?? DateTime(2015),
-                    onPicked: (d) => _endDate = d,
-                    fieldState: state,
-                  ),
+                  onTapBuilder: (state) =>
+                      () => _pickDate(
+                        current: _endDate ?? _startDate,
+                        firstDate: _startDate ?? DateTime(2015),
+                        onPicked: (d) => _endDate = d,
+                        fieldState: state,
+                      ),
                 ),
               ),
 
