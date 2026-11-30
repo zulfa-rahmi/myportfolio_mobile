@@ -1,10 +1,20 @@
 import 'package:flutter/material.dart';
+import 'package:myportofolio_mobile/models/experience.dart';
+import 'package:myportofolio_mobile/services/api_client.dart';
+import 'package:myportofolio_mobile/services/auth_state.dart';
+import 'package:myportofolio_mobile/widgets/auth_guard.dart';
 import 'package:myportofolio_mobile/widgets/left_drawer.dart';
+import 'package:provider/provider.dart';
 
 /// Halaman formulir untuk menambahkan Pengalaman ke portofolio.
 ///
-/// Field mengikuti model Pengalaman: posisi, organisasi, tipe, tanggal mulai,
-/// tanggal selesai (atau masih berlangsung), deskripsi, dan tautan bukti.
+/// Field mengikuti model `Experience` pada backend: posisi (title),
+/// organisasi, kategori, tanggal mulai, tanggal selesai (atau masih
+/// berlangsung), deskripsi, dan tautan thumbnail.
+///
+/// Saat Simpan ditekan dengan input valid, data dikirim lewat
+/// `POST /api/v1/experiences/` memakai token pada [AuthState]. Halaman ini
+/// pop dengan nilai `true` setelah berhasil agar daftar dapat disegarkan.
 class ExperienceFormPage extends StatefulWidget {
   const ExperienceFormPage({super.key});
 
@@ -13,10 +23,22 @@ class ExperienceFormPage extends StatefulWidget {
 }
 
 class _ExperienceFormPageState extends State<ExperienceFormPage> {
-  static const String _defaultType = 'Kepanitiaan';
   static const int _maxTitleLength = 100;
   static const int _minDescriptionLength = 10;
   static const int _maxDescriptionLength = 500;
+
+  /// Kunci = nilai yang diterima server (`EXPERIENCE_CHOICES`),
+  /// nilai = label yang ditampilkan pada dropdown.
+  static const Map<String, String> _categories = {
+    'organization': 'Organisasi',
+    'internship': 'Magang',
+    'research': 'Riset',
+    'volunteer': 'Relawan',
+    'part-time': 'Paruh Waktu',
+    'full-time': 'Penuh Waktu',
+    'freelance': 'Freelance',
+  };
+  static const String _defaultCategory = 'organization';
 
   final _formKey = GlobalKey<FormState>();
   final _endDateKey = GlobalKey<FormFieldState<DateTime>>();
@@ -26,22 +48,11 @@ class _ExperienceFormPageState extends State<ExperienceFormPage> {
   final _descriptionController = TextEditingController();
   final _linkController = TextEditingController();
 
-  String _type = _defaultType;
+  String _category = _defaultCategory;
   DateTime? _startDate;
   DateTime? _endDate;
   bool _isCurrent = false;
-
-  // Dinaikkan setiap form di-reset agar dropdown dibangun ulang dengan nilai awal.
-  int _resetCount = 0;
-
-  final List<String> _types = [
-    'Kepanitiaan',
-    'Organisasi',
-    'Magang',
-    'Pekerjaan',
-    'Freelance',
-    'Lainnya',
-  ];
+  bool _isSubmitting = false;
 
   @override
   void dispose() {
@@ -60,6 +71,13 @@ class _ExperienceFormPageState extends State<ExperienceFormPage> {
     final day = date.day.toString().padLeft(2, '0');
     final month = date.month.toString().padLeft(2, '0');
     return '$day/$month/${date.year}';
+  }
+
+  /// Format `yyyy-MM-dd` yang diharapkan DRF `DateField`.
+  String _apiDate(DateTime date) {
+    final month = date.month.toString().padLeft(2, '0');
+    final day = date.day.toString().padLeft(2, '0');
+    return '${date.year}-$month-$day';
   }
 
   /// Validator untuk isian teks wajib: tidak boleh kosong/hanya spasi dan
@@ -96,7 +114,8 @@ class _ExperienceFormPageState extends State<ExperienceFormPage> {
       return null;
     }
     final uri = Uri.tryParse(text);
-    final isValid = uri != null &&
+    final isValid =
+        uri != null &&
         (uri.scheme == 'http' || uri.scheme == 'https') &&
         uri.host.contains('.');
     if (!isValid) {
@@ -124,32 +143,81 @@ class _ExperienceFormPageState extends State<ExperienceFormPage> {
     fieldState.didChange(picked);
   }
 
-  void _resetForm() {
-    _formKey.currentState!.reset();
-    _positionController.clear();
-    _organizationController.clear();
-    _descriptionController.clear();
-    _linkController.clear();
-    setState(() {
-      _type = _defaultType;
-      _startDate = null;
-      _endDate = null;
-      _isCurrent = false;
-      _resetCount++;
-    });
-  }
+  // ---------------------------------------------------------------------------
+  // Submit
+  // ---------------------------------------------------------------------------
 
   Future<void> _saveExperience() async {
-    // Dialog hanya muncul jika seluruh input lolos validasi.
+    // Request hanya dikirim jika seluruh input lolos validasi.
     if (!_formKey.currentState!.validate()) {
       return;
     }
 
-    final link = _linkController.text.trim();
+    setState(() => _isSubmitting = true);
 
-    await showDialog<void>(
+    try {
+      // Pengiriman memerlukan login; jika sesi hilang, minta login dulu.
+      final loggedIn = await ensureLoggedIn(context);
+      if (!mounted || !loggedIn) return;
+
+      final token = context.read<AuthState>().token;
+      if (token == null) return;
+
+      final link = _linkController.text.trim();
+      final experience = Experience(
+        title: _positionController.text.trim(),
+        organization: _organizationController.text.trim(),
+        description: _descriptionController.text.trim(),
+        category: _category,
+        thumbnail: link.isEmpty ? null : link,
+        startedAt: _apiDate(_startDate!),
+        endedAt: _isCurrent ? null : _apiDate(_endDate!),
+        isCurrent: _isCurrent,
+      );
+
+      final created = await context.read<ApiClient>().createExperience(
+        experience,
+        token: token,
+      );
+
+      if (!mounted) return;
+
+      await _showSuccessDialog(created);
+
+      if (!mounted) return;
+      Navigator.pop(context, true);
+    } on ApiException catch (e) {
+      if (!mounted) return;
+
+      if (e.statusCode == 401) {
+        await handleUnauthorized(context);
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Gagal menyimpan: ${e.displayMessage}'),
+            duration: const Duration(seconds: 10),
+          ),
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Terjadi kesalahan: $e')));
+    } finally {
+      if (mounted) {
+        setState(() => _isSubmitting = false);
+      }
+    }
+  }
+
+  Future<void> _showSuccessDialog(Experience created) {
+    final thumbnail = created.thumbnail ?? '';
+
+    return showDialog<void>(
       context: context,
-      builder: (context) {
+      builder: (dialogContext) {
         return AlertDialog(
           title: const Text('Pengalaman berhasil ditambahkan!'),
           content: SingleChildScrollView(
@@ -157,36 +225,24 @@ class _ExperienceFormPageState extends State<ExperienceFormPage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                _buildSummaryRow('Posisi', _positionController.text.trim()),
-                _buildSummaryRow(
-                    'Organisasi', _organizationController.text.trim()),
-                _buildSummaryRow('Tipe', _type),
-                _buildSummaryRow('Mulai', _formatDate(_startDate!)),
-                _buildSummaryRow(
-                  'Selesai',
-                  _isCurrent ? 'Masih berlangsung' : _formatDate(_endDate!),
-                ),
-                _buildSummaryRow(
-                    'Deskripsi', _descriptionController.text.trim()),
-                _buildSummaryRow('Tautan', link.isEmpty ? '-' : link),
+                _buildSummaryRow('Posisi', created.title),
+                _buildSummaryRow('Organisasi', created.organization),
+                _buildSummaryRow('Kategori', created.categoryLabel),
+                _buildSummaryRow('Periode', created.periodLabel),
+                _buildSummaryRow('Deskripsi', created.description),
+                _buildSummaryRow('Tautan', thumbnail.isEmpty ? '-' : thumbnail),
               ],
             ),
           ),
           actions: [
             TextButton(
               child: const Text('Tutup'),
-              onPressed: () => Navigator.pop(context),
+              onPressed: () => Navigator.pop(dialogContext),
             ),
           ],
         );
       },
     );
-
-    // Setelah dialog ditutup, kembali ke formulir yang sudah bersih.
-    if (!mounted) {
-      return;
-    }
-    _resetForm();
   }
 
   // ---------------------------------------------------------------------------
@@ -215,9 +271,7 @@ class _ExperienceFormPageState extends State<ExperienceFormPage> {
       labelText: label,
       hintText: hint,
       prefixIcon: icon == null ? null : Icon(icon),
-      border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(5.0),
-      ),
+      border: OutlineInputBorder(borderRadius: BorderRadius.circular(5.0)),
     );
   }
 
@@ -243,10 +297,7 @@ class _ExperienceFormPageState extends State<ExperienceFormPage> {
             decoration: _decoration(
               label: label,
               icon: Icons.calendar_today,
-            ).copyWith(
-              errorText: state.errorText,
-              enabled: enabled,
-            ),
+            ).copyWith(errorText: state.errorText, enabled: enabled),
             child: Text(text),
           ),
         );
@@ -258,9 +309,7 @@ class _ExperienceFormPageState extends State<ExperienceFormPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Center(
-          child: Text('Add Experience Form'),
-        ),
+        title: const Center(child: Text('Add Experience Form')),
         backgroundColor: Colors.indigo,
         foregroundColor: Colors.white,
       ),
@@ -286,8 +335,8 @@ class _ExperienceFormPageState extends State<ExperienceFormPage> {
                     hint: 'Contoh: Staff Business Development',
                     icon: Icons.badge_outlined,
                   ),
-                  validator: (value) => _validateRequiredText(
-                      value, 'Posisi', _maxTitleLength),
+                  validator: (value) =>
+                      _validateRequiredText(value, 'Posisi', _maxTitleLength),
                 ),
               ),
 
@@ -303,30 +352,33 @@ class _ExperienceFormPageState extends State<ExperienceFormPage> {
                     icon: Icons.business_outlined,
                   ),
                   validator: (value) => _validateRequiredText(
-                      value, 'Organisasi', _maxTitleLength),
+                    value,
+                    'Organisasi',
+                    _maxTitleLength,
+                  ),
                 ),
               ),
 
-              // === Tipe ===
+              // === Kategori ===
               Padding(
                 padding: const EdgeInsets.all(8.0),
                 child: DropdownButtonFormField<String>(
-                  key: ValueKey('type-$_resetCount'),
                   decoration: _decoration(
-                    label: 'Tipe Pengalaman',
+                    label: 'Kategori Pengalaman',
                     icon: Icons.category_outlined,
                   ),
-                  initialValue: _type,
-                  items: _types
-                      .map((type) => DropdownMenuItem(
-                            value: type,
-                            child: Text(type),
-                          ))
+                  initialValue: _category,
+                  items: _categories.entries
+                      .map(
+                        (entry) => DropdownMenuItem(
+                          value: entry.key,
+                          child: Text(entry.value),
+                        ),
+                      )
                       .toList(),
                   onChanged: (String? newValue) {
-                    setState(() {
-                      _type = newValue!;
-                    });
+                    if (newValue == null) return;
+                    setState(() => _category = newValue);
                   },
                 ),
               ),
@@ -337,14 +389,15 @@ class _ExperienceFormPageState extends State<ExperienceFormPage> {
                 child: _buildDateField(
                   label: 'Tanggal Mulai',
                   value: _startDate,
-                  validator: (_) =>
-                      _startDate == null ? 'Tanggal mulai wajib dipilih!' : null,
+                  validator: (_) => _startDate == null
+                      ? 'Tanggal mulai wajib dipilih!'
+                      : null,
                   onTapBuilder: (state) => () => _pickDate(
-                        current: _startDate,
-                        firstDate: DateTime(2015),
-                        onPicked: (d) => _startDate = d,
-                        fieldState: state,
-                      ),
+                    current: _startDate,
+                    firstDate: DateTime(2015),
+                    onPicked: (d) => _startDate = d,
+                    fieldState: state,
+                  ),
                 ),
               ),
 
@@ -384,11 +437,11 @@ class _ExperienceFormPageState extends State<ExperienceFormPage> {
                     return null;
                   },
                   onTapBuilder: (state) => () => _pickDate(
-                        current: _endDate ?? _startDate,
-                        firstDate: _startDate ?? DateTime(2015),
-                        onPicked: (d) => _endDate = d,
-                        fieldState: state,
-                      ),
+                    current: _endDate ?? _startDate,
+                    firstDate: _startDate ?? DateTime(2015),
+                    onPicked: (d) => _endDate = d,
+                    fieldState: state,
+                  ),
                 ),
               ),
 
@@ -408,14 +461,14 @@ class _ExperienceFormPageState extends State<ExperienceFormPage> {
                 ),
               ),
 
-              // === Tautan ===
+              // === Tautan thumbnail ===
               Padding(
                 padding: const EdgeInsets.all(8.0),
                 child: TextFormField(
                   controller: _linkController,
                   keyboardType: TextInputType.url,
                   decoration: _decoration(
-                    label: 'Tautan Bukti (opsional)',
+                    label: 'Tautan Thumbnail (opsional)',
                     hint: 'https://...',
                     icon: Icons.link,
                   ),
@@ -432,11 +485,20 @@ class _ExperienceFormPageState extends State<ExperienceFormPage> {
                     style: ButtonStyle(
                       backgroundColor: WidgetStateProperty.all(Colors.indigo),
                     ),
-                    onPressed: _saveExperience,
-                    child: const Text(
-                      'Simpan',
-                      style: TextStyle(color: Colors.white),
-                    ),
+                    onPressed: _isSubmitting ? null : _saveExperience,
+                    child: _isSubmitting
+                        ? const SizedBox(
+                            height: 20,
+                            width: 20,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          )
+                        : const Text(
+                            'Simpan',
+                            style: TextStyle(color: Colors.white),
+                          ),
                   ),
                 ),
               ),
